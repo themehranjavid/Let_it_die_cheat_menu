@@ -39,6 +39,7 @@ namespace {
     constexpr int OFF_INDEX = 0x38, OFF_OUTER = 0x40, OFF_NAME = 0x48, OFF_CLASS = 0x50;
     constexpr int OFF_PROP_OFFSET = 0x94;
     constexpr int FR_NODE = 0x14;
+    constexpr int FR_LOCALS = 0x2C;
     constexpr size_t kParmBytes = 512;    // ProcessEvent copies ParmsSize bytes in AND back out: never undersize
     constexpr int kMaxWorldResolves = 10;
     // Native save-store soul record (static object). The stat-distribute check (FUN_141366480 -> FUN_14133f7c0)
@@ -92,6 +93,8 @@ namespace {
     Fn gCheatFns[32];
     int gCheatFnCount = 0;
     uintptr_t gFnPartEquip = 0;
+    uintptr_t gTakeDamageFns[32];
+    int gTakeDamageFnCount = 0;
 
     // ---- currencies: BrgUserData natives (they write the game's own user-data store, so changes are saved) ----
     // Each add = Get current -> clamp(current + amount, 0, limit) -> Set. Carried Kill Coins/SPLithium use the
@@ -136,7 +139,7 @@ namespace {
 
     // ---- cheats ----
     std::atomic<int> gCheatMask{ 0 };
-    std::atomic<int> gBlocked[3]{};    // dur, ammo, stamina
+    std::atomic<int> gBlocked[5]{};    // dur, ammo, stamina, god, onehit
     std::atomic<bool> gFaulted{ false };
 
     // ---- SEH-safe reads ----
@@ -201,13 +204,15 @@ namespace {
 
     // FName indices of the names we care about (one GNames pass instead of decoding every object's name).
     enum NameId { N_WeaponDur, N_WeaponShotDur, N_ArmorDur, N_BulletCons, N_StaminaCons, N_DebugPartEquip,
+                  N_TakeDamage, N_TakeDamageEx, N_TakeDamageInner,
                   N_mPawn, N_mOwnerPawn, N_WorldInfo, N_Game, N_mUserData,
                   N_mbDeadInfoOutputCancel, N_PlayerTick, N_COUNT };
     const char* kNames[N_COUNT] = { "WeaponDurabilityDown", "WeaponShotDurabilityDown", "ArmorDurabilityDown",
                                     "BulletConsumption", "StaminaConsumption", "DebugPartEquip",
+                                    "TakeDamage", "TakeDamageEx", "TakeDamageInner",
                                     "mPawn", "mOwnerPawn", "WorldInfo", "Game", "mUserData",
                                     "mbDeadInfoOutputCancel", "PlayerTick" };
-    int gNameIds[N_COUNT] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+    int gNameIds[N_COUNT] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 
     // Property offsets: exact declaring class preferred; a same-family parent class is accepted as a fallback
     // (an inherited property keeps the parent's offset).
@@ -258,6 +263,7 @@ namespace {
         gNamePlayerTick = gNameIds[N_PlayerTick];
 
         Fn fns[32]; int nf = 0;
+        uintptr_t dmgFns[32]; int nd = 0;
         uintptr_t partEquip = 0;
         int offs[6] = { -1, -1, -1, -1, -1, -1 };
         bool exact[6] = {};
@@ -298,6 +304,10 @@ namespace {
             else if (k == N_BulletCons && !strncmp(outer, "BrgWeapon_", 10)) cheat = ue3::AMMO;
             else if (k == N_StaminaCons && !strcmp(outer, "BrgPawn_CustomCharaPlayer")) cheat = ue3::STAMINA;
             else if (k == N_DebugPartEquip && !strcmp(outer, "BrgGameInfo")) partEquip = obj;
+            else if ((k == N_TakeDamage || k == N_TakeDamageEx || k == N_TakeDamageInner) &&
+                     (!strcmp(outer, "Actor") || !strcmp(outer, "Pawn") || !strncmp(outer, "BrgPawn", 7) || !strncmp(outer, "BrgCommonPawn", 13))) {
+                if (nd < 32) dmgFns[nd++] = obj;
+            }
             if (cheat && nf < 32) fns[nf++] = { obj, cheat };
         }
         int dur = 0, ammo = 0, stam = 0;
@@ -306,14 +316,16 @@ namespace {
         // Publish: function table first, count last (the ProcessInternal hook reads count then entries).
         for (int i = 0; i < nf; ++i) gCheatFns[i] = fns[i];
         gCheatFnCount = nf;
+        for (int i = 0; i < nd; ++i) gTakeDamageFns[i] = dmgFns[i];
+        gTakeDamageFnCount = nd;
         gFnPartEquip = partEquip;
         for (int c = 0; c < ue3::CUR_COUNT; ++c) gCurFns[c] = cur[c];
         for (int p = 0; p < 6; ++p) *kProps[p].out = offs[p];
         gScanned = true;
         bool ok = dur == 3 && ammo >= 1 && stam == 1 && gOffCommonPawnPawn > 0 && gOffWeaponOwnerPawn > 0;
         if (ok) gResolved = true;
-        SetStatus("cheat hooks %s: durability %d/3, ammo %d guns, stamina %d/1",
-                  ok ? "armed" : "incomplete (retrying)", dur, ammo, stam);
+        SetStatus("cheat hooks %s: durability %d/3, ammo %d guns, stamina %d/1, dmg %d",
+                  ok ? "armed" : "incomplete (retrying)", dur, ammo, stam, nd);
     }
 
     bool IsPlayerPawn(uintptr_t p) {
@@ -332,6 +344,24 @@ namespace {
         return off > 0 && ReadPtr(obj + off, &owner) && IsPlayerPawn(owner);
     }
 
+    bool IsDamageFn(uintptr_t fn) {
+        if (!fn) return false;
+        int n = gTakeDamageFnCount;
+        for (int i = 0; i < n; ++i) if (gTakeDamageFns[i] == fn) return true;
+        int idx = -1;
+        if (!ReadI32(fn + OFF_NAME, &idx)) return false;
+        return (gNameIds[N_TakeDamage] >= 0 && idx == gNameIds[N_TakeDamage]) ||
+               (gNameIds[N_TakeDamageEx] >= 0 && idx == gNameIds[N_TakeDamageEx]) ||
+               (gNameIds[N_TakeDamageInner] >= 0 && idx == gNameIds[N_TakeDamageInner]);
+    }
+
+    bool IsEnemyPawn(uintptr_t p) {
+        if (!p || IsPlayerPawn(p)) return false;
+        char c[96];
+        if (!ClassName(p, c, sizeof c)) return false;
+        return !strncmp(c, "BrgPawn_", 8) || !strncmp(c, "BrgCommonPawn_", 14);
+    }
+
     void __fastcall hkProcessInternal(void* obj, void* stack, void* result) {
         int mask = gCheatMask.load(std::memory_order_relaxed);
         if (mask && !gFaulted.load(std::memory_order_relaxed)) {
@@ -345,6 +375,21 @@ namespace {
                     return;                       // decrement-only void function: skipping it is a no-op
                 }
                 break;
+            }
+            if ((mask & (ue3::GODMODE | ue3::ONEHIT)) && IsDamageFn(node)) {
+                if ((mask & ue3::GODMODE) && IsPlayerPawn((uintptr_t)obj)) {
+                    ++gBlocked[3];
+                    return;
+                }
+                if ((mask & ue3::ONEHIT) && IsEnemyPawn((uintptr_t)obj)) {
+                    uintptr_t locals = 0;
+                    int dmg = 0;
+                    if (ReadPtr((uintptr_t)stack + FR_LOCALS, &locals) && locals &&
+                        ReadI32(locals, &dmg) && dmg > 0 && dmg < 999999) {
+                        WriteI32(locals, 999999);
+                        ++gBlocked[4];
+                    }
+                }
             }
         }
         oProcessInternal(obj, stack, result);
@@ -496,6 +541,20 @@ namespace {
     }
 
     void __fastcall hkProcessEvent(void* obj, void* fn, void* parms, void* res) {
+        int mask = gCheatMask.load(std::memory_order_relaxed);
+        if ((mask & (ue3::GODMODE | ue3::ONEHIT)) && !gFaulted.load(std::memory_order_relaxed) && IsDamageFn((uintptr_t)fn)) {
+            if ((mask & ue3::GODMODE) && IsPlayerPawn((uintptr_t)obj)) {
+                ++gBlocked[3];
+                return;
+            }
+            if ((mask & ue3::ONEHIT) && parms && IsEnemyPawn((uintptr_t)obj)) {
+                int dmg = 0;
+                if (ReadI32((uintptr_t)parms, &dmg) && dmg > 0 && dmg < 999999) {
+                    WriteI32((uintptr_t)parms, 999999);
+                    ++gBlocked[4];
+                }
+            }
+        }
         if (gHaveWork.load(std::memory_order_relaxed) && !tInPump) {
             bool tick = IsPlayerTick(fn);
             if (tick) gTickSeen = true;
@@ -583,9 +642,9 @@ namespace ue3 {
     bool Scanned() { return gScanned; }
     bool Unavailable() { return gGaveUp; }
     std::string CheatStats() {
-        char b[200];
-        _snprintf_s(b, sizeof b, _TRUNCATE, "Blocked so far: %d durability, %d shots, %d stamina",
-                    gBlocked[0].load(), gBlocked[1].load(), gBlocked[2].load());
+        char b[240];
+        _snprintf_s(b, sizeof b, _TRUNCATE, "Blocked: %d dur, %d ammo, %d stam, %d god | 1-hit: %d",
+                    gBlocked[0].load(), gBlocked[1].load(), gBlocked[2].load(), gBlocked[3].load(), gBlocked[4].load());
         return b;
     }
 

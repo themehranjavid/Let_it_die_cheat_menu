@@ -483,6 +483,8 @@ static void TabCheats() {
     CheatToggle("Infinite Durability", "Weapons and armor never wear down. Repairing still works.", ue3::DURABILITY);
     CheatToggle("Infinite Ammo", "Guns never use up bullets. Reloading and swapping work normally.", ue3::AMMO);
     CheatToggle("Infinite Stamina", "Attacking, guarding and dodging cost no stamina.", ue3::STAMINA);
+    CheatToggle("God Mode", "Skips incoming TakeDamage calls on your player pawn (invincible).", ue3::GODMODE);
+    CheatToggle("One Hit Kill", "Boosts incoming TakeDamage on enemy pawns to 999,999.", ue3::ONEHIT);
     if (ue3::Faulted())
         ImGui::TextColored(kBad, "Paused: a game call failed. Save, then restart the game to re-enable.");
     else if (ue3::Unavailable())

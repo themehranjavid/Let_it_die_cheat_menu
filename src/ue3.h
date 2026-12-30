@@ -3,7 +3,7 @@
 #include <string>
 
 namespace ue3 {
-    enum Cheat { DURABILITY = 1, AMMO = 2, STAMINA = 4 };
+    enum Cheat { DURABILITY = 1, AMMO = 2, STAMINA = 4, GODMODE = 8, ONEHIT = 16 };
 
     bool Install();                         // hook ProcessEvent (game-thread pump) + ProcessInternal (cheats)
     // Queued; executed on the game thread during the player's next PlayerTick.

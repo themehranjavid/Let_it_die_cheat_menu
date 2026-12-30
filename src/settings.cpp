@@ -45,6 +45,8 @@ namespace settings {
         gValues.infDur     = ReadBool(L"infinite_durability", false);
         gValues.infAmmo    = ReadBool(L"infinite_ammo", false);
         gValues.infStamina = ReadBool(L"infinite_stamina", false);
+        gValues.godMode    = ReadBool(L"god_mode", false);
+        gValues.oneHit     = ReadBool(L"one_hit", false);
         wchar_t py[MAX_PATH] = L"";
         GetPrivateProfileStringW(L"save_helper", L"python", L"", py, MAX_PATH, IniPath().c_str());
         gValues.python = py;
@@ -56,6 +58,8 @@ namespace settings {
         WriteBool(L"infinite_durability", gValues.infDur);
         WriteBool(L"infinite_ammo", gValues.infAmmo);
         WriteBool(L"infinite_stamina", gValues.infStamina);
+        WriteBool(L"god_mode", gValues.godMode);
+        WriteBool(L"one_hit", gValues.oneHit);
         WritePrivateProfileStringW(L"save_helper", L"python", gValues.python.c_str(), IniPath().c_str());
     }
 
@@ -67,6 +71,8 @@ namespace settings {
         if (cheat == ue3::DURABILITY) gValues.infDur = on;
         if (cheat == ue3::AMMO)       gValues.infAmmo = on;
         if (cheat == ue3::STAMINA)    gValues.infStamina = on;
+        if (cheat == ue3::GODMODE)    gValues.godMode = on;
+        if (cheat == ue3::ONEHIT)     gValues.oneHit = on;
         Save();
     }
 
@@ -81,5 +87,7 @@ namespace settings {
         ue3::SetCheat(ue3::DURABILITY, gValues.infDur);
         ue3::SetCheat(ue3::AMMO, gValues.infAmmo);
         ue3::SetCheat(ue3::STAMINA, gValues.infStamina);
+        ue3::SetCheat(ue3::GODMODE, gValues.godMode);
+        ue3::SetCheat(ue3::ONEHIT, gValues.oneHit);
     }
 }

@@ -8,6 +8,8 @@ namespace settings {
         bool infDur = false;
         bool infAmmo = false;
         bool infStamina = false;
+        bool godMode = false;
+        bool oneHit = false;
         std::wstring python;               // pythonw.exe for the save helper ("" = auto-detect)
     };
     Values& Get();
