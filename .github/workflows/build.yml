@@ -1,0 +1,36 @@
+name: Build dinput8.dll
+
+on:
+  workflow_dispatch:
+  push:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build dinput8.dll
+        shell: cmd
+        run: |
+          if not exist build mkdir build
+          set INC=/I third_party\imgui /I third_party\imgui\backends /I third_party\minhook\include
+          set IMGUI=third_party\imgui\imgui.cpp third_party\imgui\imgui_draw.cpp third_party\imgui\imgui_tables.cpp third_party\imgui\imgui_widgets.cpp
+          set BACKENDS=third_party\imgui\backends\imgui_impl_dx9.cpp third_party\imgui\backends\imgui_impl_win32.cpp
+          set MINHOOK=third_party\minhook\src\buffer.c third_party\minhook\src\hook.c third_party\minhook\src\trampoline.c third_party\minhook\src\hde\hde64.c
+          cl /nologo /LD /O2 /EHsc /MT /DNDEBUG /Fobuild\ %INC% src\dllmain.cpp src\rpc.cpp src\ue3.cpp src\settings.cpp src\items.cpp src\savequeue.cpp %IMGUI% %BACKENDS% %MINHOOK% /link /DEF:src\exports.def /OUT:build\dinput8.dll d3d9.lib user32.lib gdi32.lib dwmapi.lib windowscodecs.lib ole32.lib
+
+      - name: Upload dinput8.dll
+        uses: actions/upload-artifact@v4
+        with:
+          name: dinput8-dll
+          path: build/dinput8.dll
